@@ -1,0 +1,4 @@
+*.md
+*.py
+test-*
+wrangler.jsonc
