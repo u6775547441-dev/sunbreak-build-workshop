@@ -37,7 +37,7 @@ function solve(db,input,progress=()=>{}){
   }
   return [...map.values()].map(b=>({...b,members:b.members.sort((a,b)=>b.defense-a.defense)}));
  }
- let groups=armor.map(bucket);charms=bucket(charms).sort((a,b)=>rank(b)-rank(a));
+ let groups=armor.map(bucket);charms=bucket(charms);
  const kept=[...groups.map(g=>g.reduce((n,b)=>n+b.members.length,0)),charms.reduce((n,b)=>n+b.members.length,0)];
  groups.sort((a,b)=>a.length-b.length);
  const n=groups.length,remain=Array(n+1),remSlots=Array(n+1);
@@ -119,7 +119,7 @@ function solve(db,input,progress=()=>{}){
   if(!found){if(table.size>180000)table.clear();table.add(key)}return found;
  }
  const ws=sortedSlots(input.weaponSlots),wc=counts(ws);
- function* branch(t){const order=groups.map(g=>g.map(p=>({p,s:rank(p,t.v)})).sort((a,b)=>b.s-a.s).map(x=>x.p));
+ function* branch(t){const order=groups.map(g=>g.slice());
   yield* dfs(0,t.v,ws.concat(t.slots).sort((a,b)=>a-b),wc.map((x,i)=>x+t.c[i]),[t],order);
  }
  let pending=[];
