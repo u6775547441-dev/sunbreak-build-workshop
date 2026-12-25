@@ -95,7 +95,7 @@ function solve(db,input,progress=()=>{}){
   const key=v.join(',')+'|'+s.join('');if(decoMemo.has(key))return decoMemo.get(key);
   if(!feasibleBound(v,counts(s),n)){decoMemo.set(key,null);return null}
   const [size,...rest]=s;
-  const choices=jlist.filter(j=>j.slot<=size&&j.v.some((x,i)=>x>0&&v[i]<cap[i])).map(j=>({j,s:rank({...j,slots:[]},v)})).sort((a,b)=>b.s-a.s||a.j.slot-b.j.slot);
+  const choices=jlist.filter(j=>j.slot<=size&&j.v.some((x,i)=>x>0&&v[i]<cap[i])).map(j=>({j,s:rank({...j,slots:[]},v)})).sort((a,b)=>b.s-a.s||Number(b.j.slot===size)-Number(a.j.slot===size)||b.j.slot-a.j.slot);
   for(const {j} of choices){let p=yield* decorate(add(v,j.v),rest);if(stopped||full())return null;if(p){let ans=[{size,jewel:j.id},...p];decoMemo.set(key,ans);return ans}}
   let p=yield* decorate(v,rest);if(stopped||full())return null;
   let ans=p?[{size,jewel:null},...p]:null;if(decoMemo.size>160000)decoMemo.clear();decoMemo.set(key,ans);return ans;
