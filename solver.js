@@ -73,16 +73,17 @@ function solve(db,input,progress=()=>{}){
  function record(pieces,placements){
   const skills=totalSkills(pieces,placements);if(!req.every(g=>(skills[g.id]||0)>=g.level))throw Error('搜索结果校验失败');
   const gear=pieces.map(equipmentKey).sort().join('|');
-  // Gear and actual capped skill totals, rather than positions of jewels.
-  const key=JSON.stringify([gear,skillEntries(skills)]);
-  if(seenResults.has(key))return;seenResults.add(key);
-  const score=[0,slotValue(placements.filter(x=>x.jewel==null).map(x=>x.size)),pieces.reduce((s,p)=>s+p.defense,0)];
-  // Normalize the presentation order as well: socket assignment order is not
-  // part of a build's identity, so equivalent jewel placements render alike.
+  // Only identical socket assignments are duplicates. Swapping jewels between
+  // differently-sized sockets remains a distinct build.
   const canonicalPlacements=placements.slice().sort((a,b)=>
    a.size-b.size || String(a.jewel??'').localeCompare(String(b.jewel??''))
   );
-  results.push({score,pieces:pieces.map(p=>({id:p.id,name:p.name,part:p.part||'talisman',skills:p.skills,slots:p.slots,defense:p.defense})),placements:canonicalPlacements,skills});
+  const key=JSON.stringify([gear,canonicalPlacements.map(x=>[x.size,x.jewel])]);
+  if(seenResults.has(key))return;seenResults.add(key);
+  const resistance=pieces.reduce((sum,p)=>sum+(p.res||[]).reduce((a,v)=>a+(Number(v)||0),0),0);
+  const score=[0,slotValue(placements.filter(x=>x.jewel==null).map(x=>x.size)),pieces.reduce((s,p)=>s+p.defense,0)];
+  results.push({score,resistance,pieces:pieces.map(p=>({id:p.id,name:p.name,part:p.part||'talisman',skills:p.skills,slots:p.slots,defense:p.defense,res:p.res||[]})),placements:canonicalPlacements,skills});
+  results.sort((a,b)=>b.resistance-a.resistance);
   progress(stats());
  }
  // Produce a single feasible witness quickly; memoized witnesses can safely
@@ -130,23 +131,38 @@ function solve(db,input,progress=()=>{}){
  // assigning the next jewel to the smallest fitting socket is safe by
  // exchanging its original socket with the one it displaced.
  const altJewels=jewels.slice().sort((a,b)=>rank({...b,slots:[]})-rank({...a,slots:[]})||b.slot-a.slot);
- function* alternatives(pieces,v,s,placements,actual,seen,minIndex=0){
+ function* recordAssignments(pieces,sockets,jewelIds){
+  const countsById=new Map();for(const id of jewelIds)countsById.set(id,(countsById.get(id)||0)+1);
+  const placements=[];
+  function* walk(i){
+   if(stopped||full())return;
+   if(i===sockets.length){if([...countsById.values()].every(n=>n===0))record(pieces,placements);return}
+   const size=sockets[i];
+   for(const [id,count] of countsById){const j=jewelMap.get(id);if(count>0&&j&&j.slot<=size){
+    countsById.set(id,count-1);placements.push({size,jewel:id});yield* walk(i+1);placements.pop();countsById.set(id,count);
+    if(stopped||full())return;
+   }}
+   placements.push({size,jewel:null});yield* walk(i+1);placements.pop();
+  }
+  yield* walk(0);
+ }
+ function* alternatives(pieces,v,s,placements,actual,seen,minIndex=0,allSockets=s){
   if(stopped||full())return;
   if((++work&511)===0){checkpoint();yield;if(stopped||full())return}
-  if(complete(v)){record(pieces,placements.concat(s.map(size=>({size,jewel:null}))));return}
+  if(complete(v)){yield* recordAssignments(pieces,allSockets,placements.map(x=>x.jewel));return}
   if(!s.length||!feasibleBound(v,counts(s),n))return;
-  const key=JSON.stringify([minIndex,s,v,skillEntries(actual)]);
+  const key=JSON.stringify([minIndex,s,v,skillEntries(actual),placements.map(x=>x.jewel)]);
   if(seen.has(key))return; if(seen.size>120000)seen.clear();seen.add(key);
   for(let i=minIndex;i<altJewels.length;i++){
    const j=altJewels[i],slotIndex=s.findIndex(size=>size>=j.slot);if(slotIndex<0)continue;
    const nv=add(v,j.v);if(nv.every((x,k)=>x===v[k]))continue;
    const rest=s.slice(),size=rest.splice(slotIndex,1)[0],next={...actual};
    for(const [k,x] of Object.entries(j.skills))next[k]=Math.min((next[k]||0)+x,maxSkill.get(k)??Infinity);
-   yield* alternatives(pieces,nv,rest,placements.concat({size,jewel:j.id}),next,seen,i);if(stopped||full())return;
+   yield* alternatives(pieces,nv,rest,placements.concat({size,jewel:j.id}),next,seen,i,allSockets);if(stopped||full())return;
   }
  }
  if(!stopped&&!full()){
-  let pending=equipmentWitnesses.map(p=>alternatives(p,p.reduce((v,a)=>add(v,vect(a)),zero(m)),ws.concat(...p.map(a=>a.slots)).sort((a,b)=>a-b),[],totalSkills(p,[]),new Set()));
+  let pending=equipmentWitnesses.map(p=>{const sockets=ws.concat(...p.map(a=>a.slots)).sort((a,b)=>a-b);return alternatives(p,p.reduce((v,a)=>add(v,vect(a)),zero(m)),sockets,[],totalSkills(p,[]),new Set(),0,sockets)});
   while(pending.length&&!stopped&&!full()){let next=[];for(const g of pending){if(limit&&Date.now()-start>=limit){stopped=true;break}if(!g.next().done)next.push(g);if(stopped||full())break}pending=next}
  }
  return {status:full()?'capped':stopped?'limited':results.length?'complete':'impossible',...stats()};
