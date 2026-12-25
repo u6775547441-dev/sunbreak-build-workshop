@@ -21,7 +21,8 @@ function solve(db,input,progress=()=>{}){
  const rarity=minJ.map(s=>[0,1,2,4,7,16][s]);
  const rank=(p,v)=>p.v.reduce((s,x,i)=>s+Math.min(x,cap[i]-(v?.[i]||0))*rarity[i],0)+slotValue(p.slots)/32768;
  const allow=a=>!a.gender||a.gender==='Both'||!input.gender||a.gender===input.gender;
- let armor=PARTS.map(p=>[...(!input.onlyOwned?db.armor.filter(a=>a.part===p&&allow(a)):[]),...input.augments.filter(a=>a.part===p&&allow(a))]);
+  // Armor source is restricted to the user's saved anomaly-crafting records.
+ let armor=PARTS.map(p=>input.augments.filter(a=>a.part===p&&allow(a)));
  if(input.locks)armor=armor.map((g,i)=>input.locks[PARTS[i]]?g.filter(a=>a.id===input.locks[PARTS[i]]):g);
  let charms=input.talismans.concat([{id:'none',name:'不使用护石',slots:[],skills:{},defense:0}]);
  if(input.talismanLock)charms=charms.filter(a=>a.id===input.talismanLock);
@@ -151,4 +152,4 @@ function solve(db,input,progress=()=>{}){
  return {status:full()?'capped':stopped?'limited':results.length?'complete':'impossible',...stats()};
 }
 if(typeof module!=='undefined')module.exports={solve,slotValue,equipmentKey};
-else self.onmessage=e=>{try{let last=0,count=0;const result=solve(e.data.db,e.data.input,p=>{if((p.results.length>0&&count===0)||Date.now()-last>250){count=p.results.length;last=Date.now();self.postMessage({type:'progress',...p})}});self.postMessage({type:'done',...result})}catch(e){self.postMessage({type:'error',message:e.message})}};
+else self.onmessage=e=>{try{let last=0,count=0;const result=solve(e.data.db,e.data.input,p=>{const fresh=p.results.length>count;if(fresh||Date.now()-last>250){count=p.results.length;last=Date.now();self.postMessage({type:'progress',...p})}});self.postMessage({type:'done',...result})}catch(e){self.postMessage({type:'error',message:e.message})}};
