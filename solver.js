@@ -75,10 +75,14 @@ function solve(db,input,progress=()=>{}){
   const gear=pieces.map(equipmentKey).sort().join('|');
   // Only identical socket assignments are duplicates. Swapping jewels between
   // differently-sized sockets remains a distinct build.
+  // Socket swaps are not distinct builds: identify a decoration layout by
+  // the multiset of jewel IDs, independent of which compatible socket receives
+  // each jewel. Keep one deterministic valid placement for display.
   const canonicalPlacements=placements.slice().sort((a,b)=>
    a.size-b.size || String(a.jewel??'').localeCompare(String(b.jewel??''))
   );
-  const key=JSON.stringify([gear,canonicalPlacements.map(x=>[x.size,x.jewel])]);
+  const jewelMultiset=canonicalPlacements.filter(x=>x.jewel!=null).map(x=>x.jewel).sort((a,b)=>String(a).localeCompare(String(b)));
+  const key=JSON.stringify([gear,jewelMultiset]);
   if(seenResults.has(key))return;seenResults.add(key);
   const resistance=pieces.reduce((sum,p)=>sum+(p.res||[]).reduce((a,v)=>a+(Number(v)||0),0),0);
   const score=[0,slotValue(placements.filter(x=>x.jewel==null).map(x=>x.size)),pieces.reduce((s,p)=>s+p.defense,0)];
@@ -140,19 +144,22 @@ function solve(db,input,progress=()=>{}){
  // exchanging its original socket with the one it displaced.
  const altJewels=jewels.slice().sort((a,b)=>rank({...b,slots:[]})-rank({...a,slots:[]})||b.slot-a.slot);
  function* recordAssignments(pieces,sockets,jewelIds){
-  const countsById=new Map();for(const id of jewelIds)countsById.set(id,(countsById.get(id)||0)+1);
+  // A jewel multiset is one build. Assign jewels deterministically to the
+  // smallest compatible sockets instead of enumerating socket permutations.
+  const ordered=jewelIds.map(id=>jewelMap.get(id)).filter(Boolean)
+   .sort((a,b)=>a.slot-b.slot||String(a.id).localeCompare(String(b.id)));
+  const available=sockets.slice().sort((a,b)=>a-b).map((size,index)=>({size,index,used:false}));
   const placements=[];
-  function* walk(i){
-   if(stopped||full())return;
-   if(i===sockets.length){if([...countsById.values()].every(n=>n===0))record(pieces,placements);return}
-   const size=sockets[i];
-   for(const [id,count] of countsById){const j=jewelMap.get(id);if(count>0&&j&&j.slot<=size){
-    countsById.set(id,count-1);placements.push({size,jewel:id});yield* walk(i+1);placements.pop();countsById.set(id,count);
-    if(stopped||full())return;
-   }}
-   placements.push({size,jewel:null});yield* walk(i+1);placements.pop();
+  for(const jewel of ordered){
+   const socket=available.find(x=>!x.used&&x.size>=jewel.slot);
+   if(!socket)return;
+   socket.used=true;
+   placements.push({size:socket.size,jewel:jewel.id});
   }
-  yield* walk(0);
+  for(const socket of available)if(!socket.used)placements.push({size:socket.size,jewel:null});
+  placements.sort((a,b)=>a.size-b.size||String(a.jewel??'').localeCompare(String(b.jewel??'')));
+  record(pieces,placements);
+  yield;
  }
  function* alternatives(pieces,v,s,placements,actual,seen,minIndex=0,allSockets=s){
   if(stopped||full())return;
