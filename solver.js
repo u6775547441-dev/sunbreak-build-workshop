@@ -1,6 +1,7 @@
-/* Feasibility enumeration: 50 distinct complete sets at most.
-   Grouping preserves every equipment variant. Only proven infeasible states
-   are memoized; there is no equip dominance or secondary-score pruning. */
+/* Search pipeline: candidate-profile compression, admissible upper bounds,
+   failed-state memoization, failure-dominance pruning, layered equipment DFS,
+   and deterministic decoration assignment. Distinct real equipment members
+   are retained inside compressed profiles; only proven failures are dominated. */
 const PARTS=['head','chest','arms','waist','legs'],MAX_RESULTS=50;
 const weights=[0,1,32,1024,32768],slotValue=s=>s.reduce((a,n)=>a+weights[n],0);
 const zero=n=>Array(n).fill(0);
@@ -69,6 +70,7 @@ function solve(db,input,progress=()=>{}){
   return true;
  }
  let nodes=0,leaves=0,pruned=0,work=0,started=0,finished=0,stopped=false;
+ let failCacheHits=0,dominancePruned=0,boundPruned=0,decoMemoHits=0;
  const results=[],seenResults=new Set(),equipmentWitnesses=[],fail=Array.from({length:n},()=>new Set()),failFrontier=Array.from({length:n},()=>[]),decoMemo=new Map();
  // Pareto frontier of proven-infeasible states per armor layer. If a state
  // with at least as many requested skills AND at least as much socket capacity
@@ -84,7 +86,7 @@ function solve(db,input,progress=()=>{}){
   if(frontier.length>DOMINANCE_FRONTIER_LIMIT)frontier.splice(0,frontier.length-DOMINANCE_FRONTIER_LIMIT);
  }
  const full=()=>results.length>=MAX_RESULTS;
- const stats=()=>({results:results.slice(),best:results[0]||null,nodes,leaves,pruned,elapsed:Date.now()-start,raw,kept,profilesKept:profileCount,talismanCandidates:charms.length,talismanStarted:started,talismanFinished:finished});
+ const stats=()=>({results:results.slice(),best:results[0]||null,nodes,leaves,pruned,failCacheHits,dominancePruned,boundPruned,decoMemoHits,elapsed:Date.now()-start,raw,kept,profilesKept:profileCount,talismanCandidates:charms.length,talismanStarted:started,talismanFinished:finished});
  function checkpoint(){if(limit&&Date.now()-start>=limit)stopped=true;if((work&2047)===0)progress(stats())}
  const maxSkill=new Map((db.skills||[]).map(x=>[String(x.id),x.max])),jewelMap=new Map(db.decos.map(j=>[j.id,j]));
  function totalSkills(pieces,placements){let s={};for(const p of [...pieces,...placements.filter(x=>x.jewel!=null).map(x=>jewelMap.get(x.jewel))])for(const [k,v] of Object.entries(p.skills))s[k]=(s[k]||0)+v;return Object.fromEntries(skillEntries(s).map(([k,v])=>[k,Math.min(v,maxSkill.get(k)??v)]))}
@@ -115,7 +117,7 @@ function solve(db,input,progress=()=>{}){
   if((++work&511)===0){checkpoint();yield;if(stopped||full())return null}
   if(complete(v))return s.map(size=>({size,jewel:null}));
   if(!s.length)return null;
-  const key=v.join(',')+'|'+s.join('');if(decoMemo.has(key))return decoMemo.get(key);
+  const key=v.join(',')+'|'+s.join('');if(decoMemo.has(key)){decoMemoHits++;return decoMemo.get(key)}
   if(!feasibleBound(v,counts(s),n)){decoMemo.set(key,null);return null}
   const [size,...rest]=s;
   const choices=jlist.filter(j=>j.slot<=size&&j.v.some((x,i)=>x>0&&v[i]<cap[i])).map(j=>({j,s:rank({...j,slots:[]},v)})).sort((a,b)=>b.s-a.s||Number(b.j.slot===size)-Number(a.j.slot===size)||b.j.slot-a.j.slot);
@@ -140,13 +142,13 @@ function solve(db,input,progress=()=>{}){
   let key=null,table=null;
   if(k<n){
    key=v.join(',')+'|'+slots.join('');table=fail[k];
-   if(table.has(key)){pruned++;return false}
+   if(table.has(key)){pruned++;failCacheHits++;return false}
    // Dominance pruning consults only proven failures, never successful
    // equipment profiles, so it cannot erase a valid distinct build.
-   if(failFrontier[k].some(x=>x.v.every((z,i)=>z>=v[i])&&x.c.every((z,i)=>z>=c[i]))){pruned++;return false}
+   if(failFrontier[k].some(x=>x.v.every((z,i)=>z>=v[i])&&x.c.every((z,i)=>z>=c[i]))){pruned++;dominancePruned++;return false}
   }
   if(!feasibleBound(v,c,k)){
-   pruned++;
+   pruned++;boundPruned++;
    if(table)rememberFailure(k,v,c,key);
    return false;
   }
