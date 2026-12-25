@@ -112,9 +112,17 @@ function solve(db,input,progress=()=>{}){
  function* dfs(k,v,slots,c,chosen,order){
   if(stopped||full())return false;nodes++;
   if((++work&511)===0){checkpoint();yield;if(stopped||full())return false}
-  if(!feasibleBound(v,c,k)){pruned++;return false}
+  // Check proven-failure memo entries before the comparatively expensive
+  // admissible-bound calculation. A bound-pruned state is also a proven
+  // failure and can be memoized for later talisman/equipment branches.
+  let key=null,table=null;
+  if(k<n){key=v.join(',')+'|'+slots.join('');table=fail[k];if(table.has(key)){pruned++;return false}}
+  if(!feasibleBound(v,c,k)){
+   pruned++;
+   if(table){if(table.size>180000)table.clear();table.add(key)}
+   return false;
+  }
   if(k===n){leaves++;let d=yield* decorate(v,slots);if(d&&!stopped&&!full()){yield* expand(chosen,0,[],d);return true}return false}
-  const key=v.join(',')+'|'+slots.join(''),table=fail[k];if(table.has(key)){pruned++;return false}
   let found=false;
   for(const p of order[k]){const ns=slots.concat(p.slots).sort((a,b)=>a-b);if(yield* dfs(k+1,add(v,p.v),ns,c.map((x,i)=>x+p.c[i]),chosen.concat(p),order))found=true;if(stopped||full())return found}
   if(!found){if(table.size>180000)table.clear();table.add(key)}return found;
